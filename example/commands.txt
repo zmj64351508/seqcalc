@@ -1,0 +1,35 @@
+# Time Series Calculator Command File Example
+
+# Load input files
+input example/a.csv as a
+input example/b.csv as b
+input example/c.csv as c
+
+# Declare output files with paths
+output example/output/x.csv as x
+output example/output/y.csv as y
+
+# Declare temporary variables
+var tmp
+var tmp2
+
+# Example 1: Add three columns, then multiply by constant
+tmp = a.seq0 + b.seq0 + c.seq0  // Add seq0 columns from three files
+x.seq0 = tmp * 10  // Multiply result by 10
+
+# Example 2: Simple addition of two columns
+x.seq1 = a.seq1 + b.seq1  // Add seq1 columns from a and b
+
+# Example 3: Subtraction and division
+tmp2 = a.seq2 - b.seq2  // Subtract
+x.seq2 = tmp2 / 2  // Divide by 2
+
+# Example 4: Operations with constants
+y.seq0 = a.seq0 + 100  // Add constant
+y.seq1 = b.seq1 * 3  // Multiply by constant
+
+# Example 5: Moving average
+var ma_input
+ma_input = a.seq0
+y.ma_seq0 = ma(ma_input, 3)  // Moving average with window size 3
+
