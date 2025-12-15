@@ -55,6 +55,16 @@ class Variable:
         self.series = series
 
 
+class ConditionState:
+    """Tracks state for a single if/else if/else/endif block"""
+    
+    def __init__(self, condition_met: bool):
+        # Whether the current branch should execute
+        self.should_execute = condition_met
+        # Whether any branch in this block has already executed
+        self.branch_taken = condition_met
+
+
 class SeqCalc:
     """Main time series calculator class"""
     
@@ -66,6 +76,8 @@ class SeqCalc:
         self.output_paths: Dict[str, str] = {}  # Map output alias to file path
         self.input_dir = Path(input_dir).resolve()
         self.output_dir = Path(output_dir).resolve()
+        # Condition stack for if/else if/else/endif blocks
+        self._condition_stack: List[ConditionState] = []
     
     def load_csv(self, file_path: str, alias: str = None):
         """Load CSV file"""
@@ -115,6 +127,18 @@ class SeqCalc:
             if '#' in line:
                 line = line.split('#')[0].strip()
             
+            # Handle condition statements (these should not be split by semicolon)
+            if self._is_condition_statement(line):
+                try:
+                    self._parse_condition_statement(line, line_num)
+                except Exception as e:
+                    raise SyntaxError(f"Error at line {line_num}: {line}\nError: {str(e)}")
+                continue
+            
+            # Skip execution if inside a non-executing condition branch
+            if not self._should_execute():
+                continue
+            
             # Split by semicolon to support multiple statements per line
             statements = [stmt.strip() for stmt in line.split(';') if stmt.strip()]
             
@@ -123,6 +147,91 @@ class SeqCalc:
                     self._parse_line(stmt, line_num)
                 except Exception as e:
                     raise SyntaxError(f"Error at line {line_num}: {stmt}\nError: {str(e)}")
+        
+        # Check for unclosed condition blocks
+        if self._condition_stack:
+            raise SyntaxError("Unclosed if block: missing 'endif'")
+    
+    def _is_condition_statement(self, line: str) -> bool:
+        """Check if line is a condition statement (if/else if/else/endif)"""
+        line_lower = line.lower()
+        return (line_lower.startswith('if ') or 
+                line_lower.startswith('else if ') or 
+                line_lower == 'else' or
+                line_lower.startswith('else ') or
+                line_lower == 'endif')
+    
+    def _parse_condition_statement(self, line: str, line_num: int):
+        """Parse condition statements: if/else if/else/endif"""
+        line_lower = line.lower()
+        
+        # Handle 'if condition'
+        if line_lower.startswith('if '):
+            condition_expr = line[3:].strip()
+            
+            # If we're in a non-executing branch, push a dummy state
+            if not self._should_execute():
+                self._condition_stack.append(ConditionState(False))
+            else:
+                condition_result = self._evaluate_condition(condition_expr)
+                self._condition_stack.append(ConditionState(condition_result))
+            return
+        
+        # Handle 'else if condition'
+        if line_lower.startswith('else if '):
+            if not self._condition_stack:
+                raise SyntaxError("'else if' without matching 'if'")
+            
+            condition_expr = line[8:].strip()
+            current_state = self._condition_stack[-1]
+            
+            # Check if we're in a parent non-executing branch
+            parent_executing = all(state.should_execute for state in self._condition_stack[:-1]) if len(self._condition_stack) > 1 else True
+            
+            if not parent_executing:
+                # Parent branch is not executing, stay in non-executing state
+                current_state.should_execute = False
+            elif current_state.branch_taken:
+                # A previous branch was already taken, don't execute this one
+                current_state.should_execute = False
+            else:
+                # No previous branch taken, evaluate condition
+                condition_result = self._evaluate_condition(condition_expr)
+                current_state.should_execute = condition_result
+                if condition_result:
+                    current_state.branch_taken = True
+            return
+        
+        # Handle 'else'
+        if line_lower == 'else' or (line_lower.startswith('else') and not line_lower.startswith('else if')):
+            if not self._condition_stack:
+                raise SyntaxError("'else' without matching 'if'")
+            
+            current_state = self._condition_stack[-1]
+            
+            # Check if we're in a parent non-executing branch
+            parent_executing = all(state.should_execute for state in self._condition_stack[:-1]) if len(self._condition_stack) > 1 else True
+            
+            if not parent_executing:
+                # Parent branch is not executing
+                current_state.should_execute = False
+            elif current_state.branch_taken:
+                # A previous branch was already taken
+                current_state.should_execute = False
+            else:
+                # No previous branch taken, execute else
+                current_state.should_execute = True
+                current_state.branch_taken = True
+            return
+        
+        # Handle 'endif'
+        if line_lower == 'endif':
+            if not self._condition_stack:
+                raise SyntaxError("'endif' without matching 'if'")
+            self._condition_stack.pop()
+            return
+        
+        raise SyntaxError(f"Unrecognized condition statement: {line}")
     
     def _parse_line(self, line: str, line_num: int):
         """Parse single command line"""
@@ -173,6 +282,124 @@ class SeqCalc:
         
         # Load CSV file
         self.load_csv(file_path, alias)
+    
+    def _should_execute(self) -> bool:
+        """Check if current line should be executed based on condition stack"""
+        if not self._condition_stack:
+            return True
+        # All conditions in the stack must have should_execute = True
+        return all(state.should_execute for state in self._condition_stack)
+    
+    def _evaluate_condition(self, condition: str) -> bool:
+        """Evaluate a condition expression with support for exists(), and, or"""
+        condition = condition.strip()
+        
+        # Handle parentheses first
+        if condition.startswith('(') and self._find_matching_paren(condition, 0) == len(condition) - 1:
+            # Entire expression is wrapped in parentheses
+            return self._evaluate_condition(condition[1:-1])
+        
+        # Split by 'or' first (lowest precedence), but not inside parentheses
+        or_parts = self._split_by_operator(condition, ' or ')
+        if len(or_parts) > 1:
+            return any(self._evaluate_condition(part) for part in or_parts)
+        
+        # Split by 'and' (higher precedence than 'or')
+        and_parts = self._split_by_operator(condition, ' and ')
+        if len(and_parts) > 1:
+            return all(self._evaluate_condition(part) for part in and_parts)
+        
+        # Base case: single condition (exists function)
+        return self._evaluate_single_condition(condition)
+    
+    def _find_matching_paren(self, expr: str, start: int) -> int:
+        """Find the index of the matching closing parenthesis"""
+        if expr[start] != '(':
+            return -1
+        depth = 0
+        for i in range(start, len(expr)):
+            if expr[i] == '(':
+                depth += 1
+            elif expr[i] == ')':
+                depth -= 1
+                if depth == 0:
+                    return i
+        return -1
+    
+    def _split_by_operator(self, expr: str, operator: str) -> List[str]:
+        """Split expression by operator, respecting parentheses"""
+        parts = []
+        current = []
+        depth = 0
+        i = 0
+        
+        while i < len(expr):
+            if expr[i] == '(':
+                depth += 1
+                current.append(expr[i])
+            elif expr[i] == ')':
+                depth -= 1
+                current.append(expr[i])
+            elif depth == 0 and expr[i:].lower().startswith(operator):
+                # Found operator at top level
+                parts.append(''.join(current).strip())
+                current = []
+                i += len(operator) - 1  # -1 because loop will add 1
+            else:
+                current.append(expr[i])
+            i += 1
+        
+        # Add the last part
+        if current:
+            parts.append(''.join(current).strip())
+        
+        # Filter out empty parts
+        return [p for p in parts if p]
+    
+    def _evaluate_single_condition(self, condition: str) -> bool:
+        """Evaluate a single condition expression (exists function)"""
+        condition = condition.strip()
+        
+        # Handle parentheses
+        if condition.startswith('(') and condition.endswith(')'):
+            return self._evaluate_condition(condition[1:-1])
+        
+        # Match exists(source.column, ...) with variable number of arguments
+        exists_pattern = r'exists\(\s*(.+)\s*\)'
+        match = re.match(exists_pattern, condition)
+        
+        if match:
+            args_str = match.group(1)
+            # Split by comma to get individual arguments
+            args = [arg.strip() for arg in args_str.split(',')]
+            
+            # Check each argument (format: source.column)
+            for arg in args:
+                col_ref_pattern = r'^([a-zA-Z_][a-zA-Z0-9_]*)\s*\.\s*([a-zA-Z_][a-zA-Z0-9_]*)$'
+                col_match = re.match(col_ref_pattern, arg)
+                if not col_match:
+                    raise SyntaxError(f"Invalid column reference in exists(): {arg}")
+                
+                source_name = col_match.group(1)
+                column_name = col_match.group(2)
+                
+                # If any column doesn't exist, return False
+                if not self._check_column_exists(source_name, column_name):
+                    return False
+            
+            # All columns exist
+            return True
+        
+        raise SyntaxError(f"Unsupported condition expression: {condition}")
+    
+    def _check_column_exists(self, source_name: str, column_name: str) -> bool:
+        """Check if a column exists in a source file"""
+        if source_name not in self.csv_files:
+            # Source file not loaded - column doesn't exist
+            return False
+        
+        ts_data = self.csv_files[source_name]
+        return column_name in ts_data.data.columns
     
     def _parse_output(self, line: str):
         """Parse output statement: output file.csv as alias or output file.csv"""

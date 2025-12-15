@@ -33,3 +33,80 @@ var ma_input
 ma_input = a.seq0
 y.ma_seq0 = ma(ma_input, 3)  // Moving average with window size 3
 
+# Example 6: Conditional execution with if/else if/else/endif
+# Check if a column exists before using it
+var cond_result
+
+if exists(c.seq2)
+    # c.csv does not have seq2, so this won't execute
+    cond_result = c.seq2 + 1
+else if exists(a.seq2)
+    # a.csv has seq2, so this will execute
+    cond_result = a.seq2 * 2
+else
+    # Fallback if neither exists
+    cond_result = a.seq0
+endif
+
+y.cond_result = cond_result
+
+# Example 7: Simple if/else
+if exists(b.seq1)
+    y.b_seq1 = b.seq1  // b has seq1, this will execute
+endif
+
+# Example 8: Condition with 'and' operator
+# Both conditions must be true
+var and_result
+if exists(a.seq0) and exists(b.seq0)
+    # Both a and b have seq0, so this will execute
+    and_result = a.seq0 + b.seq0
+endif
+y.and_result = and_result
+
+# Example 9: Condition with 'or' operator
+# At least one condition must be true
+var or_result
+if exists(c.seq2) or exists(a.seq2)
+    # c doesn't have seq2, but a has seq2, so this will execute
+    or_result = a.seq2
+endif
+y.or_result = or_result
+
+# Example 10: Combined 'and' and 'or' operators
+# 'and' has higher precedence than 'or'
+var combined_result
+if exists(c.seq2) and exists(c.seq1) or exists(a.seq1)
+    # (c.seq2 and c.seq1) is false, but a.seq1 exists, so this executes
+    combined_result = a.seq1
+endif
+y.combined_result = combined_result
+
+# Example 11: Using parentheses to change precedence
+var paren_result
+if exists(a.seq0) and (exists(c.seq2) or exists(b.seq2))
+    # a.seq0 exists, and (c.seq2 or b.seq2) is true (b has seq2)
+    paren_result = b.seq2
+endif
+y.paren_result = paren_result
+
+# Example 12: exists() with multiple arguments
+# Returns true only if ALL columns exist
+var multi_exists_result
+if exists(a.seq0, b.seq0, c.seq0)
+    # All three files have seq0 column, so this will execute
+    multi_exists_result = a.seq0 + b.seq0 + c.seq0
+endif
+y.multi_exists = multi_exists_result
+
+# Example 13: exists() with multiple arguments - some missing
+var multi_exists_fail
+if exists(a.seq2, b.seq2, c.seq2)
+    # c.csv does not have seq2, so this won't execute
+    multi_exists_fail = a.seq2
+else
+    # Fallback when not all columns exist
+    multi_exists_fail = a.seq0
+endif
+y.multi_exists_fail = multi_exists_fail
+
